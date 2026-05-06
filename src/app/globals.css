@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+:root {
+  --background: #171717;
+  --foreground: #f4f4f5;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: "Geist", "Geist Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", "Geist Mono Fallback", ui-monospace, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Geist", "Geist Fallback", ui-sans-serif, system-ui, sans-serif;
+  overflow: hidden;
+}
+
+button {
+  cursor: default;
+}
+
+select {
+  color-scheme: dark;
+  cursor: default;
+}
+
+select option {
+  background: #2b2b2b;
+  color: #f4f4f5;
+}
+
+select option:disabled {
+  color: #71717a;
+}
+
+.tool-button {
+  display: inline-flex;
+  height: 1.75rem;
+  width: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.375rem;
+  color: rgb(161 161 170);
+}
+
+.tool-button:hover {
+  background: rgb(39 39 42);
+  color: rgb(244 244 245);
+}
+
+.tool-button:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgb(14 165 233);
+  outline-offset: 2px;
+}
+
+.number-pill-input {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.number-pill-input::-webkit-inner-spin-button,
+.number-pill-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+* {
+  scrollbar-color: rgb(63 63 70) transparent;
+  scrollbar-width: thin;
+}
+
+.scrollbar-hidden {
+  -ms-overflow-style: none;
+  scrollbar-width: none !important;
+}
+
+.scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
