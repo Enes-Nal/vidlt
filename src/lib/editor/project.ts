@@ -1,10 +1,12 @@
 import { DEFAULT_SCENE_PRESET, type ScenePreset } from "./scene-presets";
-import type { CanvasItem, EditorAsset, EditorProject, ShapeBooleanOperation, TimelineTrack } from "./types";
+import type { CanvasItem, EditorAsset, EditorProject, ShapeBooleanOperation, TimelineTrack, TimelineTrackType } from "./types";
 
 const uid = (prefix: string) =>
   `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
 
 export type LayerMove = "front" | "forward" | "backward" | "back";
+
+const DEFAULT_TRACK_HEIGHT = 56;
 
 export function isContainerItem(item: CanvasItem) {
   return item.kind === "frame" || item.kind === "boolean" || item.kind === "section" || item.kind === "group";
@@ -12,6 +14,46 @@ export function isContainerItem(item: CanvasItem) {
 
 export function isTimelineItem(item: CanvasItem) {
   return item.kind !== "section" && item.kind !== "boolean" && !item.parentFrameId;
+}
+
+export function trackTypeForItemKind(kind: CanvasItem["kind"]): TimelineTrackType {
+  return kind === "audio" ? "audio" : kind === "video" ? "video" : "mixed";
+}
+
+export function normalizeTrack(track: Partial<TimelineTrack> & Pick<TimelineTrack, "id" | "name" | "itemIds">, order: number): TimelineTrack {
+  return {
+    id: track.id,
+    name: track.name,
+    itemIds: track.itemIds,
+    type: track.type ?? "mixed",
+    targeted: track.targeted ?? order === 0,
+    syncLocked: track.syncLocked ?? true,
+    muted: track.muted ?? false,
+    locked: track.locked ?? false,
+    visible: track.visible ?? true,
+    height: track.height ?? DEFAULT_TRACK_HEIGHT,
+    order: track.order ?? order,
+  };
+}
+
+export function createTimelineTrack(options: Partial<TimelineTrack> = {}): TimelineTrack {
+  return normalizeTrack({
+    id: options.id ?? uid("track"),
+    name: options.name ?? "Video 1",
+    itemIds: options.itemIds ?? [],
+    ...options,
+  }, options.order ?? 0);
+}
+
+export function normalizeProject(project: EditorProject): EditorProject {
+  const tracks = project.tracks
+    .map((track, index) => normalizeTrack(track, index))
+    .sort((a, b) => a.order - b.order);
+  return {
+    ...project,
+    tracks: tracks.map((track, index) => ({ ...track, order: index })),
+    markers: project.markers ?? [],
+  };
 }
 
 export function isBooleanChildItem(item: CanvasItem) {
@@ -54,15 +96,16 @@ export function createDefaultProject(): EditorProject {
     assets: [],
     items: [frame],
     tracks: [
-      {
+      createTimelineTrack({
         id: uid("track"),
         name: "Canvas",
         itemIds: [frameId],
-        muted: false,
-        locked: false,
-        visible: true,
-      },
+        type: "mixed",
+        targeted: true,
+        order: 0,
+      }),
     ],
+    markers: [],
     selectedFrameId: frameId,
     updatedAt: Date.now(),
   };
@@ -315,23 +358,15 @@ export function createGroupItem(options: Partial<CanvasItem> = {}): CanvasItem {
 }
 
 export function addItemToProject(project: EditorProject, item: CanvasItem): EditorProject {
-  const track: TimelineTrack = project.tracks[0] ?? {
-    id: uid("track"),
-    name: "Canvas",
-    itemIds: [],
-    muted: false,
-    locked: false,
-    visible: true,
-  };
+  const track: TimelineTrack = project.tracks.find((candidate) => candidate.targeted && !candidate.locked) ?? project.tracks[0] ?? createTimelineTrack({ name: "Canvas" });
 
   return {
     ...project,
     items: [...project.items, item],
     duration: Math.max(project.duration, item.start + item.duration),
-    tracks: [
-      { ...track, itemIds: [...track.itemIds, item.id] },
-      ...project.tracks.slice(1),
-    ],
+    tracks: project.tracks.length
+      ? project.tracks.map((candidate) => (candidate.id === track.id ? { ...candidate, itemIds: [...candidate.itemIds, item.id] } : candidate))
+      : [{ ...track, itemIds: [item.id] }],
     updatedAt: Date.now(),
   };
 }
@@ -448,14 +483,7 @@ export function cloneItemsForProject(
   const copyableItems = sourceItems.filter((item) => item.kind !== "frame");
   if (!copyableItems.length) return { project, items: [] };
 
-  const track: TimelineTrack = project.tracks[0] ?? {
-    id: uid("track"),
-    name: "Canvas",
-    itemIds: [],
-    muted: false,
-    locked: false,
-    visible: true,
-  };
+  const track: TimelineTrack = project.tracks.find((candidate) => candidate.targeted && !candidate.locked) ?? project.tracks[0] ?? createTimelineTrack({ name: "Canvas" });
   const maxZIndex = Math.max(0, ...project.items.map((item) => item.zIndex));
   const items = copyableItems.map((item, index) => ({
     ...item,
@@ -474,10 +502,9 @@ export function cloneItemsForProject(
       ...project,
       items: [...project.items, ...items],
       duration,
-      tracks: [
-        { ...track, itemIds: [...track.itemIds, ...items.map((item) => item.id)] },
-        ...project.tracks.slice(1),
-      ],
+      tracks: project.tracks.length
+        ? project.tracks.map((candidate) => (candidate.id === track.id ? { ...candidate, itemIds: [...candidate.itemIds, ...items.map((item) => item.id)] } : candidate))
+        : [{ ...track, itemIds: items.map((item) => item.id) }],
       updatedAt: Date.now(),
     },
     items,

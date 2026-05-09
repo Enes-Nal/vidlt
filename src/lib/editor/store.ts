@@ -15,17 +15,36 @@ import {
   getItemGlobalBounds,
   createItemForAsset,
   isBooleanChildItem,
+  normalizeProject,
   reparentItem as reparentProjectItem,
   removeAsset,
   removeItems,
   reorderItemsLayer,
-  splitItem,
   updateItem as updateProjectItem,
   type LayerMove,
 } from "./project";
+import {
+  addTimelineTrack,
+  deleteTimelineTrack,
+  extractRange,
+  liftRange,
+  moveItemsToTrack,
+  nearestSnapTime,
+  nudgeItems,
+  overwriteItemsAtPlayhead,
+  rippleDeleteItems,
+  rippleTrimToPlayhead,
+  selectClipsFromPoint,
+  setTrackTargeted,
+  slideItem,
+  slipItem,
+  splitTargetedAtPlayhead,
+  splitTimelineItems,
+  trimItemEdge,
+} from "./timeline-editing";
 import { loadBlob, loadLatestProject, saveProject } from "./db";
 import type { ScenePreset } from "./scene-presets";
-import type { AssetFilter, CanvasItem, CanvasItemFit, EditorAsset, EditorProject, ProjectSnapshot, ShapeBooleanOperation, TimelineTrack, Viewport } from "./types";
+import type { AssetFilter, CanvasItem, CanvasItemFit, EditorAsset, EditorProject, ProjectSnapshot, ShapeBooleanOperation, TimelineEditEdge, TimelineEditPoint, TimelineMarker, TimelineTool, TimelineTrack, TimelineTrackType, Viewport } from "./types";
 
 type EditorState = {
   project: EditorProject;
@@ -35,6 +54,13 @@ type EditorState = {
   assetSearch: string;
   selectedAssetId: string | null;
   selectedTrackId: string | null;
+  timelineTool: TimelineTool;
+  timelineSnapping: boolean;
+  timelineZoom: number;
+  timelineScrollLeft: number;
+  selectedEditPoints: TimelineEditPoint[];
+  inOutRange: { in: number | null; out: number | null };
+  workArea: { in: number; out: number } | null;
   gridVisible: boolean;
   viewport: Viewport;
   playhead: number;
@@ -58,7 +84,17 @@ type EditorState = {
   updateItem: (id: string, patch: Partial<CanvasItem>, history?: boolean) => void;
   reparentItem: (id: string, parentFrameId?: string, history?: boolean) => void;
   updateTrack: (id: string, patch: Partial<TimelineTrack>) => void;
+  addTrack: (type?: TimelineTrackType) => void;
+  deleteTrack: (id: string) => void;
+  toggleTrackTarget: (id: string, targeted?: boolean) => void;
+  moveSelectedToTrack: (trackId: string) => void;
   deleteSelected: () => void;
+  rippleDeleteSelected: () => void;
+  rippleDeleteLeft: () => void;
+  rippleDeleteRight: () => void;
+  liftInOut: () => void;
+  extractInOut: () => void;
+  pasteInsertClipboard: () => void;
   copySelected: () => void;
   cutSelected: () => void;
   pasteClipboard: () => void;
@@ -66,6 +102,24 @@ type EditorState = {
   duplicateItems: (ids: string[], offset?: number) => string[];
   selectAllItems: () => void;
   splitSelected: () => void;
+  splitTargeted: () => void;
+  trimTimelineItem: (id: string, edge: TimelineEditEdge, at: number, mode?: "normal" | "ripple" | "rolling" | "rate-stretch") => void;
+  slipTimelineItem: (id: string, deltaSeconds: number) => void;
+  slideTimelineItem: (id: string, deltaSeconds: number) => void;
+  nudgeSelected: (frames: number) => void;
+  selectClipsFrom: (id: string, direction: "forward" | "backward", allTracks?: boolean) => void;
+  addMarker: (time?: number, label?: string) => void;
+  deleteMarker: (id: string) => void;
+  setInPoint: (time?: number) => void;
+  setOutPoint: (time?: number) => void;
+  clearInOut: () => void;
+  goToNextEdit: () => void;
+  goToPreviousEdit: () => void;
+  setTimelineTool: (tool: TimelineTool) => void;
+  setTimelineSnapping: (enabled: boolean) => void;
+  setTimelineZoom: (zoom: number) => void;
+  setTimelineScrollLeft: (scrollLeft: number) => void;
+  setSelectedEditPoints: (editPoints: TimelineEditPoint[]) => void;
   combineSelectedShapes: (operation: ShapeBooleanOperation) => void;
   flattenSelected: () => void;
   groupSelected: () => void;
@@ -76,6 +130,9 @@ type EditorState = {
   adjustSelectedSpeed: (factor: number) => void;
   upscaleSelected: () => void;
   reorderSelectedLayer: (move: LayerMove) => void;
+  renameItem: (id: string, name: string) => void;
+  toggleItemVisible: (id: string) => void;
+  toggleItemLocked: (id: string) => void;
   select: (ids: string[]) => void;
   setAssetFilter: (filter: AssetFilter) => void;
   setAssetSearch: (search: string) => void;
@@ -197,6 +254,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   assetSearch: "",
   selectedAssetId: null,
   selectedTrackId: null,
+  timelineTool: "selection",
+  timelineSnapping: true,
+  timelineZoom: 1,
+  timelineScrollLeft: 0,
+  selectedEditPoints: [],
+  inOutRange: { in: null, out: null },
+  workArea: null,
   gridVisible: false,
   viewport: { x: 260, y: 120, zoom: 0.55 },
   playhead: 0,
@@ -212,7 +276,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       await get().persist();
       return;
     }
-    set({ project: await hydrateBlobUrls(loaded), hydrated: true });
+    set({ project: normalizeProject(await hydrateBlobUrls(loaded)), hydrated: true });
   },
 
   async persist() {
@@ -253,7 +317,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setProject(project) {
     get().pushHistory();
-    set({ project });
+    set({ project: normalizeProject(project) });
     void get().persist();
   },
 
@@ -274,6 +338,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       clipboardItems: [],
       selectedAssetId: null,
       selectedTrackId: project.tracks[0]?.id ?? null,
+      timelineTool: "selection",
+      selectedEditPoints: [],
+      inOutRange: { in: null, out: null },
+      workArea: null,
       playhead: 0,
       future: [],
     });
@@ -402,6 +470,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     void get().persist();
   },
 
+  addTrack(type = "mixed") {
+    get().pushHistory();
+    set((state) => ({ project: addTimelineTrack(state.project, type) }));
+    void get().persist();
+  },
+
+  deleteTrack(id) {
+    const next = deleteTimelineTrack(get().project, id);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next, selectedTrackId: next.tracks[0]?.id ?? null });
+    void get().persist();
+  },
+
+  toggleTrackTarget(id, targeted) {
+    get().pushHistory();
+    set((state) => ({ project: setTrackTargeted(state.project, id, targeted), selectedTrackId: id }));
+    void get().persist();
+  },
+
+  moveSelectedToTrack(trackId) {
+    const next = moveItemsToTrack(get().project, get().selectedItemIds, trackId);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next, selectedTrackId: trackId });
+    void get().persist();
+  },
+
   deleteSelected() {
     const state = get();
     const removableIds = state.selectedItemIds.filter((id) =>
@@ -416,6 +512,50 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       project: removeItems(state.project, state.selectedItemIds),
       selectedItemIds: [],
     }));
+    void get().persist();
+  },
+
+  rippleDeleteSelected() {
+    const next = rippleDeleteItems(get().project, get().selectedItemIds);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next, selectedItemIds: [], selectedEditPoints: [] });
+    void get().persist();
+  },
+
+  rippleDeleteLeft() {
+    const next = rippleTrimToPlayhead(get().project, get().selectedItemIds, get().playhead, "left");
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next });
+    void get().persist();
+  },
+
+  rippleDeleteRight() {
+    const next = rippleTrimToPlayhead(get().project, get().selectedItemIds, get().playhead, "right");
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next });
+    void get().persist();
+  },
+
+  liftInOut() {
+    const { in: inPoint, out } = get().inOutRange;
+    if (inPoint === null || out === null) return;
+    const next = liftRange(get().project, { in: inPoint, out });
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next, selectedItemIds: [] });
+    void get().persist();
+  },
+
+  extractInOut() {
+    const { in: inPoint, out } = get().inOutRange;
+    if (inPoint === null || out === null) return;
+    const next = extractRange(get().project, { in: inPoint, out });
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next, selectedItemIds: [] });
     void get().persist();
   },
 
@@ -455,6 +595,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         project: result.project,
         selectedItemIds: result.items.map((item) => item.id),
       };
+    });
+    void get().persist();
+  },
+
+  pasteInsertClipboard() {
+    const state = get();
+    if (!state.clipboardItems.length) return;
+    state.pushHistory();
+    const tempProject = {
+      ...state.project,
+      items: [...state.project.items, ...state.clipboardItems],
+    };
+    const next = overwriteItemsAtPlayhead(tempProject, state.clipboardItems.map((item) => item.id), state.playhead, true);
+    const originalClipboardIds = new Set(state.clipboardItems.map((item) => item.id));
+    const pastedIds = next.items
+      .filter((item) => !state.project.items.some((candidate) => candidate.id === item.id) && !originalClipboardIds.has(item.id))
+      .map((item) => item.id);
+    set({
+      project: { ...next, items: next.items.filter((item) => !originalClipboardIds.has(item.id)) },
+      selectedItemIds: pastedIds,
     });
     void get().persist();
   },
@@ -506,14 +666,130 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   splitSelected() {
-    const selected = get().selectedItemIds[0];
-    if (!selected) return;
     const before = get().project;
-    const next = splitItem(before, selected, get().playhead);
+    const next = splitTimelineItems(before, get().selectedItemIds.length ? get().selectedItemIds : [get().selectedItemIds[0] ?? ""], get().playhead);
     if (next === before) return;
     get().pushHistory();
     set({ project: next });
     void get().persist();
+  },
+
+  splitTargeted() {
+    const before = get().project;
+    const next = splitTargetedAtPlayhead(before, get().playhead);
+    if (next === before) return;
+    get().pushHistory();
+    set({ project: next });
+    void get().persist();
+  },
+
+  trimTimelineItem(id, edge, at, mode = "normal") {
+    const next = trimItemEdge(get().project, id, edge, at, mode);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next, selectedEditPoints: [{ itemId: id, edge }] });
+    void get().persist();
+  },
+
+  slipTimelineItem(id, deltaSeconds) {
+    const next = slipItem(get().project, id, deltaSeconds);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next });
+    void get().persist();
+  },
+
+  slideTimelineItem(id, deltaSeconds) {
+    const next = slideItem(get().project, id, deltaSeconds);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next });
+    void get().persist();
+  },
+
+  nudgeSelected(frames) {
+    const next = nudgeItems(get().project, get().selectedItemIds, frames);
+    if (next === get().project) return;
+    get().pushHistory();
+    set({ project: next });
+    void get().persist();
+  },
+
+  selectClipsFrom(id, direction, allTracks = false) {
+    set((state) => ({ selectedItemIds: selectClipsFromPoint(state.project, id, direction, allTracks) }));
+  },
+
+  addMarker(time, label) {
+    const marker: TimelineMarker = {
+      id: crypto.randomUUID(),
+      time: nearestSnapTime(get().project, time ?? get().playhead, { thresholdSeconds: 0 }),
+      label,
+      color: "#fbbf24",
+    };
+    get().pushHistory();
+    set((state) => ({
+      project: { ...state.project, markers: [...(state.project.markers ?? []), marker], updatedAt: Date.now() },
+    }));
+    void get().persist();
+  },
+
+  deleteMarker(id) {
+    if (!get().project.markers.some((marker) => marker.id === id)) return;
+    get().pushHistory();
+    set((state) => ({
+      project: { ...state.project, markers: state.project.markers.filter((marker) => marker.id !== id), updatedAt: Date.now() },
+    }));
+    void get().persist();
+  },
+
+  setInPoint(time) {
+    set((state) => ({ inOutRange: { ...state.inOutRange, in: time ?? state.playhead } }));
+  },
+
+  setOutPoint(time) {
+    set((state) => ({ inOutRange: { ...state.inOutRange, out: time ?? state.playhead } }));
+  },
+
+  clearInOut() {
+    set({ inOutRange: { in: null, out: null } });
+  },
+
+  goToNextEdit() {
+    const state = get();
+    const targets = state.project.items
+      .flatMap((item) => [item.start, item.start + item.duration])
+      .filter((time) => time > state.playhead + 0.001)
+      .sort((a, b) => a - b);
+    if (targets[0] !== undefined) state.setPlayhead(targets[0]);
+  },
+
+  goToPreviousEdit() {
+    const state = get();
+    const targets = state.project.items
+      .flatMap((item) => [item.start, item.start + item.duration])
+      .filter((time) => time < state.playhead - 0.001)
+      .sort((a, b) => b - a);
+    if (targets[0] !== undefined) state.setPlayhead(targets[0]);
+  },
+
+  setTimelineTool(tool) {
+    set({ timelineTool: tool });
+  },
+
+  setTimelineSnapping(enabled) {
+    set({ timelineSnapping: enabled });
+  },
+
+  setTimelineZoom(zoom) {
+    set({ timelineZoom: Math.max(0.25, Math.min(4, zoom)) });
+  },
+
+  setTimelineScrollLeft(scrollLeft) {
+    set({ timelineScrollLeft: Math.max(0, scrollLeft) });
+  },
+
+  setSelectedEditPoints(editPoints) {
+    set({ selectedEditPoints: editPoints });
   },
 
   combineSelectedShapes(operation) {
@@ -694,6 +970,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     state.pushHistory();
     set({ project: next });
     void get().persist();
+  },
+
+  renameItem(id, name) {
+    const item = get().project.items.find((candidate) => candidate.id === id);
+    const trimmed = name.trim();
+    if (!item || !trimmed) return;
+    get().updateItem(id, item.kind === "text" && !item.name ? { text: trimmed } : { name: trimmed });
+  },
+
+  toggleItemVisible(id) {
+    const item = get().project.items.find((candidate) => candidate.id === id);
+    if (!item) return;
+    get().updateItem(id, { visible: item.visible === false });
+  },
+
+  toggleItemLocked(id) {
+    const item = get().project.items.find((candidate) => candidate.id === id);
+    if (!item) return;
+    get().updateItem(id, { locked: !item.locked });
   },
 
   select(ids) {

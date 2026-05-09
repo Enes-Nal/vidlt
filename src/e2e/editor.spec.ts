@@ -361,7 +361,6 @@ test("repairs planted top bar, asset, canvas, and timeline controls", async ({ p
   await page.getByText("Contain").click();
   await page.getByTitle("Shape").click();
   await expect(page.getByText("shape").first()).toBeVisible();
-  await page.getByText("Upscale").click();
 
   await page.getByTitle("Timeline menu").click();
   await expect(page.getByText("Jump to end")).toBeVisible();
@@ -409,4 +408,35 @@ test("repairs inspector controls", async ({ page }) => {
 
   await page.getByTitle("Toggle visible").click();
   await expect(page.getByTestId(/canvas-node-/)).toHaveCount(1);
+});
+
+test("uses the right sidebar layers tab", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTitle("Add text").click();
+  await page.getByTitle("Shape").click();
+
+  await page.getByRole("button", { name: "Layers" }).click();
+  const layerPanel = page.locator("aside").filter({ hasText: "Collapse" });
+  await expect(layerPanel.getByText("Double click to edit")).toBeVisible();
+  await expect(layerPanel.getByText("Shape")).toBeVisible();
+
+  const textRow = layerPanel.locator("[data-testid^='layer-row-']").filter({ hasText: "Double click to edit" });
+  await textRow.getByTitle("Double click to edit").press("Enter");
+  await layerPanel.getByRole("textbox").fill("Layer title");
+  await page.keyboard.press("Enter");
+  await expect(layerPanel.getByText("Layer title")).toBeVisible();
+  await expect(page.locator("[data-testid^='canvas-node-']").filter({ hasText: "Layer title" })).toHaveCount(1);
+
+  const renamedTextRow = layerPanel.locator("[data-testid^='layer-row-']").filter({ hasText: "Layer title" });
+  await renamedTextRow.getByTitle("Hide layer").click();
+  await expect(layerPanel.getByText("Layer title")).toBeVisible();
+  await expect(page.locator("[data-testid^='canvas-node-']").filter({ hasText: "Layer title" })).toHaveCount(0);
+
+  await renamedTextRow.getByTitle("Lock layer").click();
+  await expect(renamedTextRow.getByTitle("Unlock layer")).toBeVisible();
+
+  const frameRow = layerPanel.locator("[data-testid^='layer-row-']").filter({ hasText: "Frame" });
+  await frameRow.getByTitle("Frame").click();
+  await layerPanel.getByTitle("Collapse layers").click();
+  await expect(layerPanel.getByText("Shape")).toHaveCount(0);
 });

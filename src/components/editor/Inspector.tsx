@@ -238,7 +238,7 @@ function Section({
   );
 }
 
-function ZoomMenu({
+export function ZoomMenu({
   zoom,
   open,
   setOpen,
@@ -280,7 +280,7 @@ function ZoomMenu({
   );
 }
 
-export function Inspector() {
+export function Inspector({ showHeader = true }: { showHeader?: boolean }) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const [googleFonts, setGoogleFonts] = useState<GoogleFont[]>(FALLBACK_GOOGLE_FONTS);
   const project = useEditorStore((state) => state.project);
@@ -322,10 +322,12 @@ export function Inspector() {
   if (!item) {
     return (
       <aside className="flex h-full min-h-0 flex-col overflow-visible border-l border-zinc-800 bg-[#1d1d1d] text-sm text-zinc-500">
-        <div className="relative z-20 flex h-10 shrink-0 items-center justify-between px-3">
-          <h2 className="text-xs font-semibold text-zinc-100">Editor</h2>
-          <ZoomMenu zoom={viewport.zoom} open={zoomOpen} setOpen={setZoomOpen} setViewportZoom={setViewportZoom} />
-        </div>
+        {showHeader ? (
+          <div className="relative z-20 flex h-10 shrink-0 items-center justify-between px-3">
+            <h2 className="text-xs font-semibold text-zinc-100">Editor</h2>
+            <ZoomMenu zoom={viewport.zoom} open={zoomOpen} setOpen={setZoomOpen} setViewportZoom={setViewportZoom} />
+          </div>
+        ) : null}
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <Section title="Selection" action={false}>
             <p className="text-xs leading-5">Select a clip, text block, or export frame to edit its timing and layout.</p>
@@ -374,10 +376,12 @@ export function Inspector() {
 
   return (
     <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-l border-zinc-800 bg-[#1d1d1d] text-zinc-100">
-      <div className="relative z-20 flex h-10 shrink-0 items-center justify-between px-3">
-        <h2 className="text-xs font-semibold">Editor</h2>
-        <ZoomMenu zoom={viewport.zoom} open={zoomOpen} setOpen={setZoomOpen} setViewportZoom={setViewportZoom} />
-      </div>
+      {showHeader ? (
+        <div className="relative z-20 flex h-10 shrink-0 items-center justify-between px-3">
+          <h2 className="text-xs font-semibold">Editor</h2>
+          <ZoomMenu zoom={viewport.zoom} open={zoomOpen} setOpen={setZoomOpen} setViewportZoom={setViewportZoom} />
+        </div>
+      ) : null}
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         <Section title="Time">

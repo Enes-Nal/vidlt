@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Crop, Frame, Grid3X3, MousePointer2, Scissors, Square, Type, WandSparkles } from "lucide-react";
+import { Crop, Frame, Grid3X3, MousePointer2, Scissors, Square, Type } from "lucide-react";
 import { MenuItem, Popover, ToolButton } from "./EditorControls";
 import { Waveform } from "./Waveform";
 import { getBooleanChildren, getBooleanPathParts, itemRectPath } from "@/lib/editor/boolean-geometry";
@@ -571,7 +571,6 @@ export function CanvasStage() {
   const setSelectedFrame = useEditorStore((state) => state.setSelectedFrame);
   const splitSelected = useEditorStore((state) => state.splitSelected);
   const setSelectedFit = useEditorStore((state) => state.setSelectedFit);
-  const upscaleSelected = useEditorStore((state) => state.upscaleSelected);
   const selectedItem = project.items.find((item) => item.id === selectedItemIds[0]);
   const hiddenTrackItemIds = useMemo(
     () => new Set(project.tracks.flatMap((track) => (track.visible === false ? track.itemIds : []))),
@@ -588,7 +587,6 @@ export function CanvasStage() {
     playhead < selectedItem.start + selectedItem.duration - 0.1 &&
     !lockedTrackItemIds.has(selectedItem.id);
   const canCrop = selectedItem?.kind === "image" || selectedItem?.kind === "video";
-  const canUpscale = Boolean(selectedItem && !["audio", "frame"].includes(selectedItem.kind));
   const activeFrame = getSelectedFrame(project);
 
   const sortedItems = useMemo(
@@ -987,15 +985,6 @@ export function CanvasStage() {
             <Scissors size={15} />
           </ToolButton>
         </div>
-        <button
-          type="button"
-          className="flex h-9 items-center gap-2 rounded-xl border border-zinc-800 bg-[#202020]/95 px-3 text-xs text-zinc-300 shadow-2xl disabled:cursor-not-allowed disabled:opacity-35"
-          disabled={!canUpscale}
-          onClick={upscaleSelected}
-        >
-          <WandSparkles size={14} />
-          Upscale
-        </button>
       </div>
     </div>
   );

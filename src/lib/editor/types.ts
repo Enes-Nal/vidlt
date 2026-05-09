@@ -3,6 +3,19 @@ export type ShapeBooleanOperation = "union" | "subtract" | "intersect" | "exclud
 export type CanvasItemKind = "video" | "image" | "audio" | "text" | "frame" | "shape" | "boolean" | "section" | "group";
 export type CanvasItemFit = "cover" | "contain" | "fill";
 export type AssetFilter = "all" | AssetKind;
+export type TimelineTrackType = "video" | "audio" | "mixed";
+export type TimelineTool =
+  | "selection"
+  | "track-select-forward"
+  | "track-select-backward"
+  | "ripple"
+  | "rolling"
+  | "rate-stretch"
+  | "razor"
+  | "slip"
+  | "slide"
+  | "hand";
+export type TimelineEditEdge = "in" | "out";
 export type HorizontalFrameConstraint = "left" | "right" | "stretch" | "center" | "scale";
 export type VerticalFrameConstraint = "top" | "bottom" | "stretch" | "center" | "scale";
 export type FrameLayoutMode = "none" | "horizontal" | "vertical" | "grid";
@@ -84,9 +97,26 @@ export type TimelineTrack = {
   id: string;
   name: string;
   itemIds: string[];
+  type: TimelineTrackType;
+  targeted: boolean;
+  syncLocked: boolean;
   muted: boolean;
   locked: boolean;
   visible: boolean;
+  height: number;
+  order: number;
+};
+
+export type TimelineMarker = {
+  id: string;
+  time: number;
+  label?: string;
+  color?: string;
+};
+
+export type TimelineEditPoint = {
+  itemId: string;
+  edge: TimelineEditEdge;
 };
 
 export type EditorProject = {
@@ -99,6 +129,7 @@ export type EditorProject = {
   assets: EditorAsset[];
   items: CanvasItem[];
   tracks: TimelineTrack[];
+  markers: TimelineMarker[];
   selectedFrameId: string;
   updatedAt: number;
 };

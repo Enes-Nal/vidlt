@@ -31,6 +31,13 @@ describe("editor store shortcuts", () => {
       assetSearch: "",
       selectedAssetId: null,
       selectedTrackId: null,
+      timelineTool: "selection",
+      timelineSnapping: true,
+      timelineZoom: 1,
+      timelineScrollLeft: 0,
+      selectedEditPoints: [],
+      inOutRange: { in: null, out: null },
+      workArea: null,
       gridVisible: false,
       viewport: { x: 260, y: 120, zoom: 0.55 },
       playhead: 0,
@@ -200,7 +207,46 @@ describe("editor store shortcuts", () => {
     expect(track.visible).toBe(false);
     expect(track.locked).toBe(true);
     expect(track.muted).toBe(true);
+    expect(track.syncLocked).toBe(true);
     expect(useEditorStore.getState().selectedTrackId).toBe(trackId);
+  });
+
+  it("runs timeline tool commands as undoable mutations", () => {
+    const first = createTextItem({ start: 0, duration: 3 });
+    const second = createTextItem({ start: 3, duration: 2 });
+    useEditorStore.setState((state) => ({
+      project: addItemToProject(addItemToProject(state.project, first), second),
+      selectedItemIds: [first.id],
+      playhead: 1,
+    }));
+
+    useEditorStore.getState().splitSelected();
+    expect(useEditorStore.getState().project.items.filter((item) => item.kind === "text")).toHaveLength(3);
+
+    useEditorStore.getState().rippleDeleteSelected();
+    const shifted = useEditorStore.getState().project.items.find((item) => item.id === second.id)!;
+    expect(shifted.start).toBe(2);
+
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().project.items.find((item) => item.id === second.id)?.start).toBe(3);
+  });
+
+  it("stores timeline tools, marks, and track targeting state", () => {
+    const trackId = useEditorStore.getState().project.tracks[0]!.id;
+
+    useEditorStore.getState().setTimelineTool("razor");
+    useEditorStore.getState().setTimelineSnapping(false);
+    useEditorStore.getState().toggleTrackTarget(trackId, false);
+    useEditorStore.getState().addMarker(2, "Beat");
+    useEditorStore.getState().setInPoint(1);
+    useEditorStore.getState().setOutPoint(4);
+
+    const state = useEditorStore.getState();
+    expect(state.timelineTool).toBe("razor");
+    expect(state.timelineSnapping).toBe(false);
+    expect(state.project.tracks[0]?.targeted).toBe(false);
+    expect(state.project.markers[0]?.label).toBe("Beat");
+    expect(state.inOutRange).toEqual({ in: 1, out: 4 });
   });
 
   it("updates selected item fit, radius, aspect lock, speed, and upscale", () => {
@@ -245,6 +291,23 @@ describe("editor store shortcuts", () => {
     state = useEditorStore.getState();
     expect(state.project.items.find((item) => item.id === lower.id)?.zIndex).toBe(2);
     expect(state.selectedItemIds).toEqual([lower.id]);
+  });
+
+  it("renames layers and toggles layer visibility and lock state", () => {
+    const text = createTextItem({ text: "Old title" });
+    useEditorStore.setState((state) => ({
+      project: addItemToProject(state.project, text),
+    }));
+
+    useEditorStore.getState().renameItem(text.id, "New title");
+    useEditorStore.getState().toggleItemVisible(text.id);
+    useEditorStore.getState().toggleItemLocked(text.id);
+
+    const item = useEditorStore.getState().project.items.find((candidate) => candidate.id === text.id)!;
+    expect(item.text).toBe("New title");
+    expect(item.visible).toBe(false);
+    expect(item.locked).toBe(true);
+    expect(useEditorStore.getState().history.length).toBe(3);
   });
 
   it("combines selected shapes into a live boolean container", () => {
